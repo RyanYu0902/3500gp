@@ -1,0 +1,1 @@
+<div class="timeline">{% for event in events %}<div class="timeline-item"><span class="timeline-dot"></span><div><strong>{{ event['status'] }}</strong><p>{{ event['description'] }}</p></div><time>{{ event['event_time'] }} UTC</time></div>{% endfor %}</div>
