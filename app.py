@@ -66,8 +66,15 @@ def create_app(test_config=None):
                 id INTEGER PRIMARY KEY, shipment_id INTEGER NOT NULL REFERENCES shipments(id),
                 status TEXT NOT NULL, description TEXT NOT NULL, event_time TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS shipment_issues (
+                id INTEGER PRIMARY KEY, shipment_id INTEGER NOT NULL REFERENCES shipments(id),
+                issue_type TEXT NOT NULL CHECK(issue_type IN ('Shipping failure','Wrong goods')),
+                description TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('Open','Resolved')),
+                created_at TEXT NOT NULL, resolution TEXT, resolved_at TEXT
+            );
             CREATE INDEX IF NOT EXISTS shipment_user_idx ON shipments(user_id);
             CREATE INDEX IF NOT EXISTS event_shipment_idx ON tracking_events(shipment_id);
+            CREATE INDEX IF NOT EXISTS issue_shipment_idx ON shipment_issues(shipment_id);
         """)
         if not connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             now = "2026-11-06 09:00:00"
@@ -216,14 +223,54 @@ def create_app(test_config=None):
             abort(404)
         if g.user["role"] != "admin" and shipment["user_id"] != g.user["id"]:
             abort(403)
-        return render_template("detail.html", shipment=shipment, events=events_for(shipment_id))
+        issues = db().execute("SELECT * FROM shipment_issues WHERE shipment_id = ? ORDER BY id DESC", (shipment_id,)).fetchall()
+        return render_template("detail.html", shipment=shipment, events=events_for(shipment_id), issues=issues)
+
+    @app.post("/shipment/<int:shipment_id>/issues")
+    @login_required
+    def report_issue(shipment_id):
+        shipment = db().execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        if not shipment:
+            abort(404)
+        if g.user["role"] != "customer" or shipment["user_id"] != g.user["id"]:
+            abort(403)
+        issue_type = request.form.get("issue_type", "")
+        description = request.form.get("description", "").strip()
+        if issue_type not in ("Shipping failure", "Wrong goods") or not 1 <= len(description) <= 500:
+            flash("Choose an issue type and provide a description of up to 500 characters.", "error")
+        else:
+            db().execute("INSERT INTO shipment_issues (shipment_id,issue_type,description,status,created_at) VALUES (?,?,?,?,?)", (shipment_id, issue_type, description, "Open", timestamp()))
+            db().commit()
+            flash("Your issue has been reported to operations.", "success")
+        return redirect(url_for("shipment_detail", shipment_id=shipment_id))
 
     @app.route("/admin")
     @admin_required
     def admin():
         shipments = db().execute("SELECT * FROM shipments ORDER BY id DESC").fetchall()
         counts = {status: sum(shipment["status"] == status for shipment in shipments) for status in STATUSES}
-        return render_template("admin.html", shipments=shipments, counts=counts)
+        issues = db().execute("""SELECT shipment_issues.*, shipments.tracking_no FROM shipment_issues
+            JOIN shipments ON shipments.id = shipment_issues.shipment_id
+            WHERE shipment_issues.status = 'Open' ORDER BY shipment_issues.id DESC""").fetchall()
+        return render_template("admin.html", shipments=shipments, counts=counts, issues=issues)
+
+    @app.post("/admin/issues/<int:issue_id>/resolve")
+    @admin_required
+    def resolve_issue(issue_id):
+        issue = db().execute("SELECT * FROM shipment_issues WHERE id = ?", (issue_id,)).fetchone()
+        if not issue:
+            abort(404)
+        resolution = request.form.get("resolution", "").strip()
+        if not 1 <= len(resolution) <= 500:
+            flash("Provide a resolution note of up to 500 characters.", "error")
+        else:
+            cursor = db().execute("UPDATE shipment_issues SET status = 'Resolved', resolution = ?, resolved_at = ? WHERE id = ? AND status = 'Open'", (resolution, timestamp(), issue_id))
+            if cursor.rowcount:
+                db().commit()
+                flash("Issue marked as resolved.", "success")
+            else:
+                flash("This issue has already been resolved.", "error")
+        return redirect(url_for("admin"))
 
     @app.post("/admin/shipment/<int:shipment_id>/status")
     @admin_required

@@ -80,3 +80,47 @@ def test_other_customer_cannot_view_private_shipment(client):
     post(client, "/register", {"name": "Other", "email": "other@example.com", "password": "password123"})
     login(client, "other@example.com", "password123")
     assert client.get("/shipment/1").status_code == 403
+
+
+@pytest.mark.parametrize("issue_type", ["Shipping failure", "Wrong goods"])
+def test_customer_reports_issue_and_admin_resolves_it(client, issue_type):
+    login(client)
+    report = post(client, "/shipment/2/issues", {"issue_type": issue_type, "description": "Private issue details"})
+    assert b"Your issue has been reported" in report.data
+    assert issue_type.encode() in report.data
+    assert b"Private issue details" in report.data
+    public = client.get("/track?number=SRL202611060002")
+    assert b"Private issue details" not in public.data
+    assert b"Delivered" in public.data
+
+    post(client, "/logout", {})
+    admin = login(client, "admin@swiftroute.test", "Admin123!")
+    assert b"Private issue details" in admin.data
+    assert b"SRL202611060002" in admin.data
+    assert b"Provide a resolution note" in post(client, "/admin/issues/1/resolve", {"resolution": "  "}).data
+    assert b"Issue marked as resolved" in post(client, "/admin/issues/1/resolve", {"resolution": "Replacement arranged privately"}).data
+    assert b"already been resolved" in post(client, "/admin/issues/1/resolve", {"resolution": "Second note"}).data
+    assert b"Private issue details" not in client.get("/admin").data
+    assert b"Replacement arranged privately" in client.get("/shipment/2").data
+    assert b"Replacement arranged privately" not in client.get("/track?number=SRL202611060002").data
+
+    post(client, "/logout", {})
+    login(client)
+    detail = client.get("/shipment/2")
+    assert b"Resolved" in detail.data
+    assert b"Replacement arranged privately" in detail.data
+
+
+def test_issue_validation_and_permissions(client):
+    assert post(client, "/shipment/1/issues", {"issue_type": "Wrong goods", "description": "Test"}).request.path == "/login"
+    login(client)
+    assert client.post("/shipment/1/issues", data={"issue_type": "Wrong goods", "description": "Test"}).status_code == 400
+    for data in ({"issue_type": "Other", "description": "Test"}, {"issue_type": "Wrong goods", "description": " "}, {"issue_type": "Shipping failure", "description": "a" * 501}):
+        assert b"Choose an issue type" in post(client, "/shipment/1/issues", data).data
+    assert post(client, "/admin/issues/1/resolve", {"resolution": "Not authorized"}).status_code == 403
+    assert post(client, "/shipment/999/issues", {"issue_type": "Wrong goods", "description": "Test"}).status_code == 404
+    post(client, "/logout", {})
+    post(client, "/register", {"name": "Other", "email": "other@example.com", "password": "password123"})
+    login(client, "other@example.com", "password123")
+    assert post(client, "/shipment/1/issues", {"issue_type": "Wrong goods", "description": "Test"}).status_code == 403
+    assert client.get("/shipment/1").status_code == 403
