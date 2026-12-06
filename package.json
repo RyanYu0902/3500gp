@@ -1,0 +1,21 @@
+{
+  "name": "swiftroute",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start",
+    "db:init": "node scripts/init-db.mjs",
+    "db:admin": "node scripts/create-admin.mjs",
+    "db:operations": "node scripts/manage-operations.mjs"
+  },
+  "dependencies": {
+    "@next/env": "^16.0.0",
+    "next": "^16.0.0",
+    "pg": "^8.16.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}

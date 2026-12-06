@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 instance/
 *.pyc
+node_modules/
+.next/
+.env
+.env.local
